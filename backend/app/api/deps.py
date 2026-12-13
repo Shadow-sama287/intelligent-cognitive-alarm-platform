@@ -4,6 +4,7 @@ import jwt
 import uuid
 from sqlalchemy.orm import Session
 from app.core.config import settings
+from app.core.security import decode_token
 from app.db.session import get_db
 from app.models.user import User, Role
 
@@ -16,7 +17,7 @@ def get_current_user(db: Session = Depends(get_db), token: str = Depends(oauth2_
         headers={"WWW-Authenticate": "Bearer"},
     )
     try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        payload = decode_token(token, expected_type="access")
         user_id: str = payload.get("sub")
         if user_id is None:
             raise credentials_exception
@@ -31,6 +32,11 @@ def get_current_user(db: Session = Depends(get_db), token: str = Depends(oauth2_
     user = db.query(User).filter(User.id == user_uuid).first()
     if user is None:
         raise credentials_exception
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is deactivated",
+        )
     return user
 
 def require_role(allowed_roles: list[Role]):

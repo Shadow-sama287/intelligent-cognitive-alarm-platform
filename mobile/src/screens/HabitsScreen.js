@@ -10,6 +10,7 @@ const CATEGORY_META = {
   math:    { label: 'Math',    emoji: '➗', colorKey: 'challengeMath'   },
   logic:   { label: 'Logic',   emoji: '🧩', colorKey: 'challengeLogic'  },
   memory:  { label: 'Memory',  emoji: '🧠', colorKey: 'challengeMemory' },
+  stroop:  { label: 'Stroop',  emoji: '🎨', colorKey: 'error'           },
   word:    { label: 'Word',    emoji: '📝', colorKey: 'amberAccent'     },
   pattern: { label: 'Pattern', emoji: '🔷', colorKey: 'tertiary'        },
   riddles: { label: 'Riddles', emoji: '❓', colorKey: 'secondary'       },

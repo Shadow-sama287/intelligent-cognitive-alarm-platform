@@ -17,20 +17,21 @@ export default function LoginScreen({ navigation }) {
       });
 
       const token = response.data.access_token;
+      const refreshToken = response.data.refresh_token;
       await AsyncStorage.setItem("user_token", token);
+      if (refreshToken) {
+        await AsyncStorage.setItem("refresh_token", refreshToken);
+      }
       
       navigation.replace("Main");
     } catch (error) {
-      const targetUrl = (error.config?.baseURL || '') + (error.config?.url || '/auth/login');
-      const errorMsg = error.response?.data?.detail 
-        || error.message 
-        || "Network / Credentials error";
+      const detail = error.response?.data?.detail;
+      const errorMsg = Array.isArray(detail)
+        ? detail.map((d) => d?.msg || String(d)).join("; ")
+        : (typeof detail === "string" && detail) || error.message || "Network / Credentials error";
 
-      console.error(`[Login Failed] Target: ${targetUrl}`, error);
-      Alert.alert(
-        "Login Failed",
-        `Target URL:\n${targetUrl}\n\nDetails:\n${errorMsg}`
-      );
+      console.error("[Login Failed]", error);
+      Alert.alert("Login Failed", errorMsg);
     }
   };
 

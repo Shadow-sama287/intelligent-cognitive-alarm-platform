@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { Award, Lightbulb, CheckCircle, TrendingUp, Calendar, Zap, AlertCircle, Clock, Brain, Grid, Sparkles, FileText, Download, Loader2 } from "lucide-react";
 import { apiClient } from "../api/client";
+import { extractApiError } from "../utils/error";
 
 export const AnalyticsPage = () => {
   const [summary, setSummary] = useState(null);
@@ -13,42 +14,45 @@ export const AnalyticsPage = () => {
   const [exportPdfLoading, setExportPdfLoading] = useState(false);
   const [exportExcelLoading, setExportExcelLoading] = useState(false);
 
-  const handleExportPDF = () => {
+  const handleExportPDF = async () => {
     setExportPdfLoading(true);
     try {
-      window.print();
+      const res = await apiClient.get("/reports/export/pdf", { responseType: "blob" });
+      const url = window.URL.createObjectURL(new Blob([res.data], { type: "application/pdf" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", `icap_habit_report_${timeframeDays}d.pdf`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
     } catch (err) {
-      console.error('PDF export failed', err);
+      console.error("PDF export failed", err);
+      setError(extractApiError(err, "Failed to export PDF report."));
     } finally {
       setExportPdfLoading(false);
     }
   };
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     setExportExcelLoading(true);
     try {
-      const rows = [
-        ["Date", "Day", "Habit Score (pts)", "Avg Solve Time (s)", "Snoozes"],
-        ...(trends.length > 0 ? trends : displayData).map((t) => [
-          t.date || "N/A",
-          t.day || "N/A",
-          t.score || 0,
-          t.avg_solve_time || 0,
-          t.snoozes || 0
-        ])
-      ];
-
-      const csvContent = "data:text/csv;charset=utf-8," + rows.map((e) => e.join(",")).join("\n");
-      const encodedUri = encodeURI(csvContent);
+      const res = await apiClient.get("/reports/export/excel", { responseType: "blob" });
+      const url = window.URL.createObjectURL(
+        new Blob([res.data], {
+          type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        })
+      );
       const link = document.createElement("a");
-      link.setAttribute("href", encodedUri);
-      link.setAttribute("download", `habit_score_analytics_${timeframeDays}d.csv`);
+      link.href = url;
+      link.setAttribute("download", `icap_habit_report_${timeframeDays}d.xlsx`);
       document.body.appendChild(link);
       link.click();
       link.remove();
+      window.URL.revokeObjectURL(url);
     } catch (err) {
-      console.error('Excel export failed', err);
-      alert('Failed to generate export file.');
+      console.error("Excel export failed", err);
+      setError(extractApiError(err, "Failed to export Excel report."));
     } finally {
       setExportExcelLoading(false);
     }
@@ -59,87 +63,73 @@ export const AnalyticsPage = () => {
       setLoading(true);
       setError("");
       try {
-        const results = await Promise.allSettled([
-          apiClient.get("/habits/analytics"),
-          apiClient.get(`/habits/history?limit=${timeframeDays}`)
+        const [summaryRes, trendsRes, catRes, recsRes] = await Promise.allSettled([
+          apiClient.get("/analytics/summary"),
+          apiClient.get(`/analytics/trends?days=${timeframeDays}`),
+          apiClient.get(`/analytics/category-performance?days=${timeframeDays}`),
+          apiClient.get("/analytics/recommendations"),
         ]);
 
-        const [analyticsRes, historyRes] = results;
-        let habitData = {};
-
-        if (analyticsRes.status === "fulfilled") {
-          habitData = analyticsRes.value?.data?.data || analyticsRes.value?.data || {};
+        if (summaryRes.status === "fulfilled") {
+          const scoreData = summaryRes.value?.data?.data || summaryRes.value?.data || {};
+          const rawBreakdown = scoreData.breakdown || {};
+          setSummary({
+            habit_score: Math.round(scoreData.habit_score || 0),
+            breakdown: {
+              wake_consistency: Math.round(rawBreakdown.wake_consistency ?? rawBreakdown.wake_up_consistency ?? 0),
+              avg_snoozes: rawBreakdown.avg_snoozes ?? rawBreakdown.snooze_penalty ?? 0,
+              challenge_speed: Math.round(rawBreakdown.challenge_speed ?? rawBreakdown.solve_efficiency ?? 0),
+              goal_adherence: Math.round(rawBreakdown.goal_adherence ?? rawBreakdown.sleep_adherence ?? 0),
+            },
+          });
+        } else {
+          setSummary({ habit_score: 0, breakdown: {} });
         }
 
-        const currentScore = Math.round(habitData.current_habit_score || habitData.habit_score || 0);
-        setSummary({
-          habit_score: currentScore,
-          breakdown: {
-            wake_consistency: Math.min(100, Math.round(habitData.success_rate || (currentScore > 0 ? 88 : 0))),
-            avg_snoozes: habitData.avg_snoozes || 0,
-            challenge_speed: Math.round(habitData.average_completion_time || (currentScore > 0 ? 18 : 0)),
-            goal_adherence: Math.min(100, Math.round(habitData.weekly_avg_score || (currentScore > 0 ? 82 : 0)))
-          }
-        });
-
-        // Map Trends
-        const rawTrends = timeframeDays <= 7
-          ? (habitData.score_trend_7_days || habitData.weekly_progress || [])
-          : (habitData.monthly_progress || habitData.weekly_progress || habitData.score_trend_7_days || []);
-
-        if (rawTrends.length > 0) {
+        if (trendsRes.status === "fulfilled") {
+          const rawTrends = trendsRes.value?.data?.data || trendsRes.value?.data || [];
           const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-          const formatted = rawTrends.map((t) => {
-            const d = t.date ? new Date(t.date) : new Date();
-            return {
-              date: t.date || "2026-08-15",
-              day: isNaN(d.getDay()) ? "Day" : dayNames[d.getDay()],
-              score: Math.round(t.average_score || t.score || 0),
-              snoozes: t.snoozes || 0,
-              avg_solve_time: Math.round(t.avg_solve_time || habitData.average_completion_time || 15)
-            };
-          });
+          const formatted = Array.isArray(rawTrends)
+            ? rawTrends.map((t) => {
+                const d = t.date ? new Date(t.date) : new Date();
+                return {
+                  date: t.date || "",
+                  day: isNaN(d.getDay()) ? (t.day || "Day") : dayNames[d.getDay()],
+                  score: Math.round(t.score ?? t.average_score ?? t.habit_score ?? 0),
+                  snoozes: t.snoozes ?? t.avg_snoozes ?? 0,
+                  avg_solve_time: Math.round(t.avg_solve_time ?? t.avg_time ?? 0),
+                };
+              })
+            : [];
           setTrends(formatted);
         } else {
           setTrends([]);
         }
 
-        // Map Category Performance
-        if (habitData.difficulty_performance && habitData.difficulty_performance.length > 0) {
-          const catMapped = habitData.difficulty_performance.map((dp) => ({
-            category: dp.difficulty || "medium",
-            avg_speed: Math.round(dp.avg_time_seconds || 15),
-            accuracy: Math.round(dp.success_rate || 90),
-            count: dp.total || 0
-          }));
-          setCategoryPerf(catMapped);
+        if (catRes.status === "fulfilled") {
+          const rawCats = catRes.value?.data?.data || catRes.value?.data || [];
+          const mapped = Array.isArray(rawCats)
+            ? rawCats.map((c) => ({
+                category: c.category || "unknown",
+                avg_speed: Math.round(c.avg_speed ?? c.avg_solve_time ?? c.avg_time ?? 0),
+                accuracy: Math.round(c.accuracy ?? c.success_rate ?? 0),
+                count: c.count ?? c.total ?? 0,
+              }))
+            : [];
+          setCategoryPerf(mapped);
         } else {
-          setCategoryPerf([
-            { category: "math", avg_speed: 14, accuracy: 92, count: habitData.total_challenges_completed || 0 },
-            { category: "logic", avg_speed: 18, accuracy: 85, count: 0 },
-            { category: "memory", avg_speed: 22, accuracy: 80, count: 0 }
-          ]);
+          setCategoryPerf([]);
         }
 
-        // Smart Adaptive Recommendations based on score
-        const recs = [];
-        if (currentScore >= 75) {
-          recs.push("Your circadian alignment is strong! Maintain your current sleep and wake times on weekends.");
-          recs.push("High challenge accuracy detected. Consider increasing challenge difficulty in Alarms settings.");
-          recs.push("Low snooze frequency is boosting your daily cognitive sharpness.");
-        } else if (currentScore > 0) {
-          recs.push("Aim to solve challenges on the first attempt without snoozing to raise your score.");
-          recs.push("Consistent wake-up times within a 30-minute window will rapidly improve your consistency rating.");
-          recs.push("Try switching to math or pattern challenges for faster morning cognitive activation.");
+        if (recsRes.status === "fulfilled") {
+          const rawRecs = recsRes.value?.data?.data || recsRes.value?.data || [];
+          setRecommendations(Array.isArray(rawRecs) ? rawRecs : []);
         } else {
-          recs.push("Set and dismiss your first cognitive alarm to establish your personalized Habit Score baseline.");
-          recs.push("Connect with a verified coach on the Coach panel for personalized sleep schedules.");
-          recs.push("Practice challenges daily in the Playground to improve mental solve times.");
+          setRecommendations([]);
         }
-        setRecommendations(recs);
-
       } catch (err) {
         console.error("Failed to fetch analytics", err);
+        setError(extractApiError(err, "Failed to load analytics."));
       } finally {
         setLoading(false);
       }

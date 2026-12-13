@@ -76,9 +76,9 @@ export default function Dashboard() {
     try {
       const results = await Promise.allSettled([
         apiClient.get("/alarms"),
-        apiClient.get("/habits/history?limit=10"),
+        apiClient.get("/performance/history?limit=10"),
         apiClient.get("/coach/notifications"),
-        apiClient.get("/habits/analytics")
+        apiClient.get("/coach/advice/my-advice")
       ]);
 
       const [alarmsRes, historyRes, invitesRes, adviceRes] = results;

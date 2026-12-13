@@ -6,13 +6,22 @@ import HomeScreen from "../screens/HomeScreen";
 import ProfileScreen from "../screens/ProfileScreen";
 import AlarmsScreen from "../screens/AlarmsScreen";
 import HabitsScreen from "../screens/HabitsScreen";
+import ChallengesScreen from "../screens/ChallengesScreen";
 import { useTheme } from "../theme";
 
 const Tab = createBottomTabNavigator();
 
 const tabIcon = (label) => ({ color }) => (
   <Text style={{ fontSize: 20 }}>
-    {label === "Home" ? "🏠" : label === "Alarms" ? "⏰" : label === "Habits" ? "📋" : "👤"}
+    {label === "Home"
+      ? "🏠"
+      : label === "Alarms"
+      ? "⏰"
+      : label === "Challenges"
+      ? "🧠"
+      : label === "Habits"
+      ? "📋"
+      : "👤"}
   </Text>
 );
 
@@ -38,10 +47,11 @@ export default function TabNavigator() {
         headerShadowVisible: false,
       }}
     >
-      <Tab.Screen name="Home"    component={HomeScreen}    options={{ tabBarIcon: tabIcon("Home") }} />
-      <Tab.Screen name="Alarms"  component={AlarmsScreen}  options={{ tabBarIcon: tabIcon("Alarms") }} />
-      <Tab.Screen name="Habits"  component={HabitsScreen}  options={{ tabBarIcon: tabIcon("Habits") }} />
-      <Tab.Screen name="Profile" component={ProfileScreen} options={{ tabBarIcon: tabIcon("Profile") }} />
+      <Tab.Screen name="Home"       component={HomeScreen}       options={{ tabBarIcon: tabIcon("Home") }} />
+      <Tab.Screen name="Alarms"     component={AlarmsScreen}     options={{ tabBarIcon: tabIcon("Alarms") }} />
+      <Tab.Screen name="Challenges" component={ChallengesScreen} options={{ tabBarIcon: tabIcon("Challenges") }} />
+      <Tab.Screen name="Habits"     component={HabitsScreen}     options={{ tabBarIcon: tabIcon("Habits") }} />
+      <Tab.Screen name="Profile"    component={ProfileScreen}    options={{ tabBarIcon: tabIcon("Profile") }} />
     </Tab.Navigator>
   );
 }

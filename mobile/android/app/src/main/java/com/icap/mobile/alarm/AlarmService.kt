@@ -9,7 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
-import android.media.Ringtone
+import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
@@ -19,7 +19,7 @@ import androidx.core.app.NotificationCompat
 
 class AlarmService : Service() {
 
-    private var ringtone: Ringtone? = null
+    private var mediaPlayer: MediaPlayer? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -29,12 +29,28 @@ class AlarmService : Service() {
         val title = intent?.getStringExtra("title") ?: "Alarm Ringing!"
         val category = intent?.getStringExtra("category") ?: "math"
 
+        // Persist pending alarm for cold-start JS pickup and emit live event if React Native is mounted
+        AlarmStorage.setPendingAlarm(applicationContext, alarmId, title, category)
+        AlarmModule.emitAlarmTriggered(alarmId, title, category)
+
+        // Reschedule recurring alarm for its next occurrence
+        val stored = AlarmStorage.getAllAlarms(applicationContext).firstOrNull { it.alarmId == alarmId }
+        if (stored != null && stored.daysOfWeek.isNotBlank()) {
+            try {
+                AlarmStorage.scheduleWithAlarmManager(applicationContext, stored)
+            } catch (_: Exception) {
+            }
+        }
+
         createNotificationChannel()
 
-        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+        val launchIntent = (packageManager.getLaunchIntentForPackage(packageName)
+            ?: Intent(this, com.icap.mobile.MainActivity::class.java)).apply {
+            putExtra("from_alarm", true)
             putExtra("alarm_id", alarmId)
+            putExtra("title", title)
             putExtra("category", category)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
 
         val pendingIntent = PendingIntent.getActivity(
@@ -56,8 +72,11 @@ class AlarmService : Service() {
             .setOngoing(true)
             .build()
 
-        startRingtoneSound()
+        startLoopingAlarmSound()
 
+        if (wakeLock?.isHeld == true) {
+            wakeLock?.release()
+        }
         val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = powerManager.newWakeLock(
             PowerManager.FULL_WAKE_LOCK or
@@ -81,20 +100,42 @@ class AlarmService : Service() {
         return START_STICKY
     }
 
-    private fun startRingtoneSound() {
+    private fun startLoopingAlarmSound() {
+        stopAlarmSound()
         try {
             val alarmUri: Uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            ringtone = RingtoneManager.getRingtone(applicationContext, alarmUri)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                ringtone?.audioAttributes = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+
+            mediaPlayer = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                setDataSource(applicationContext, alarmUri)
+                isLooping = true
+                prepare()
+                start()
             }
-            ringtone?.play()
         } catch (e: Exception) {
             e.printStackTrace()
+        }
+    }
+
+    private fun stopAlarmSound() {
+        try {
+            mediaPlayer?.let { player ->
+                if (player.isPlaying) {
+                    player.stop()
+                }
+                player.release()
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        } finally {
+            mediaPlayer = null
         }
     }
 
@@ -102,7 +143,8 @@ class AlarmService : Service() {
         if (wakeLock?.isHeld == true) {
             wakeLock?.release()
         }
-        ringtone?.stop()
+        wakeLock = null
+        stopAlarmSound()
         super.onDestroy()
     }
 

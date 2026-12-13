@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { apiClient } from "../api/client";
 import {
   FaPlus,
@@ -7,6 +7,7 @@ import {
   FaPuzzlePiece,
   FaQuestionCircle,
   FaBrain,
+  FaPalette,
   FaTimes,
 } from "react-icons/fa";
 
@@ -18,6 +19,8 @@ const getCategoryIcon = (category) => {
       return FaPuzzlePiece;
     case "logic":
       return FaBrain;
+    case "stroop":
+      return FaPalette;
     default:
       return FaQuestionCircle;
   }
@@ -31,6 +34,8 @@ const getCategoryColor = (category) => {
       return "text-indigo-500";
     case "logic":
       return "text-amber-600";
+    case "stroop":
+      return "text-fuchsia-500";
     default:
       return "text-slate-500";
   }
@@ -102,16 +107,10 @@ export const AlarmsPage = () => {
   useEffect(() => {
     const fetchAnalytics = async () => {
       try {
-        const res = await apiClient.get("/habits/analytics");
+        const res = await apiClient.get("/performance/analytics");
         setAnalytics(res.data?.data || res.data);
-      } catch (err) {
-        // Fallback or optional analytics
-        try {
-          const res = await apiClient.get("/performance/analytics");
-          setAnalytics(res.data?.data || res.data);
-        } catch {
-          // Analytics is non-critical for alarms view
-        }
+      } catch {
+        // Analytics is non-critical for alarms view
       }
     };
     fetchAnalytics();
@@ -610,6 +609,7 @@ export const AlarmsPage = () => {
                   <option value="math">Math Problems</option>
                   <option value="logic">Logic Puzzles</option>
                   <option value="memory">Memory Challenges</option>
+                  <option value="stroop">Stroop Color Test</option>
                   <option value="word">Word Games</option>
                   <option value="pattern">Pattern Recognition</option>
                   <option value="riddles">Riddles</option>

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { FaUser, FaEnvelope, FaLock, FaBrain } from "react-icons/fa";
 import { useAuthStore } from "../store/useAuthStore";
+import { extractApiError } from "../utils/error";
 
 export default function Register() {
   const navigate = useNavigate();
@@ -21,6 +22,11 @@ export default function Register() {
     e.preventDefault();
     setError("");
 
+    if (form.password.length < 8) {
+      setError("Password must be at least 8 characters long.");
+      return;
+    }
+
     if (form.password !== form.confirmPassword) {
       setError("Passwords do not match.");
       return;
@@ -31,7 +37,7 @@ export default function Register() {
       await register(form.username, form.email, form.password);
       navigate("/login", { replace: true });
     } catch (err) {
-      setError(err.response?.data?.detail || err.message);
+      setError(extractApiError(err, "Registration failed. Please try again."));
     } finally {
       setLoading(false);
     }

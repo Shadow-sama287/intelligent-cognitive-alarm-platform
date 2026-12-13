@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { FaEnvelope, FaLock, FaBrain } from "react-icons/fa";
 import { useAuthStore } from "../store/useAuthStore";
+import { extractApiError } from "../utils/error";
 
 export default function Login() {
   const navigate = useNavigate();
@@ -22,7 +23,7 @@ export default function Login() {
       // without it, a successful login has nowhere to send the user.
       navigate("/dashboard", { replace: true });
     } catch (err) {
-      setError(err.response?.data?.detail || err.message);
+      setError(extractApiError(err, "Login failed. Please check your credentials."));
     } finally {
       setLoading(false);
     }

@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { FaUsers, FaCheckCircle, FaBan, FaBell, FaBrain, FaLock } from "react-icons/fa";
 import { apiClient } from "../api/client";
+import { extractApiError } from "../utils/error";
 
 function StatCard({ icon: Icon, label, value, accent }) {
   return (
@@ -53,46 +54,22 @@ export default function Admin() {
 
   const fetchData = async () => {
     try {
-      const results = await Promise.allSettled([
-        apiClient.get("/admin/dashboard"),
-        apiClient.get("/admin/users-detailed")
+      const [statsRes, usersRes] = await Promise.all([
+        apiClient.get("/admin/stats"),
+        apiClient.get("/admin/users"),
       ]);
 
-      const [statsRes, usersRes] = results;
+      const statsVal = statsRes.data?.data || statsRes.data || {};
+      const usersVal = usersRes.data?.data || usersRes.data || [];
 
-      if (statsRes.status === "fulfilled") {
-        const val = statsRes.value?.data;
-        setStats(val?.data || val || {});
-      } else {
-        // Try fallback to /admin/stats
-        try {
-          const fb = await apiClient.get("/admin/stats");
-          setStats(fb.data?.data || fb.data || {});
-        } catch {
-          setStats({});
-        }
-      }
-
-      if (usersRes.status === "fulfilled") {
-        const val = usersRes.value?.data;
-        setUsers(Array.isArray(val) ? val : (val?.data || []));
-      } else {
-        // Fallback to /admin/users
-        try {
-          const fb = await apiClient.get("/admin/users");
-          const val = fb.data?.data || fb.data || [];
-          setUsers(Array.isArray(val) ? val : []);
-        } catch {
-          setUsers([]);
-        }
-      }
-
+      setStats(statsVal);
+      setUsers(Array.isArray(usersVal) ? usersVal : []);
       setStatus("ready");
     } catch (err) {
       if (err.response?.status === 403) {
         setStatus("denied");
       } else {
-        setErrorMsg("Failed to load admin dashboard. Please try again.");
+        setErrorMsg(extractApiError(err, "Failed to load admin dashboard. Please try again."));
         setStatus("error");
       }
     }
@@ -108,7 +85,7 @@ export default function Admin() {
       await apiClient.patch(`/admin/users/${userId}/role`, { role: newRole });
       await fetchData();
     } catch (err) {
-      alert(err.response?.data?.detail || "Failed to update role");
+      alert(extractApiError(err, "Failed to update role"));
     } finally {
       setUpdatingUser(null);
     }

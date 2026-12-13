@@ -1,4 +1,5 @@
-from datetime import datetime, date, timedelta, time
+from datetime import datetime, date, timedelta, time, timezone
+from typing import Optional
 from uuid import UUID
 from zoneinfo import ZoneInfo
 import numpy as np
@@ -17,24 +18,51 @@ class HabitScoringService:
         return profile.time_zone if profile and profile.time_zone else "UTC"
 
     @staticmethod
+    def _resolve_zoneinfo(tz_str: str):
+        try:
+            return ZoneInfo(tz_str or "UTC")
+        except Exception:
+            return timezone.utc
+
+    @staticmethod
+    def _to_local_dt(dt: datetime, user_tz) -> datetime:
+        utc_dt = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+        return utc_dt.astimezone(user_tz)
+
+    @staticmethod
+    def _circular_mean_minutes(minutes_list: list[float]) -> float:
+        angles = [2.0 * np.pi * (m % 1440.0) / 1440.0 for m in minutes_list]
+        mean_angle = float(np.arctan2(np.mean(np.sin(angles)), np.mean(np.cos(angles))))
+        if mean_angle < 0:
+            mean_angle += 2.0 * np.pi
+        return mean_angle * 1440.0 / (2.0 * np.pi)
+
+    @staticmethod
     def calculate_streak_days(db: Session, user_id: UUID) -> int:
         """
-        Calculates consecutive days up to today/yesterday on which 
-        the user successfully solved an alarm challenge.
+        Calculates consecutive days up to today/yesterday (in the user's local timezone)
+        on which the user successfully solved an alarm challenge.
         """
-        solve_dates = db.query(
-            cast(UserChallengeHistory.solved_at, Date)
-        ).filter(
+        user_tz = HabitScoringService._resolve_zoneinfo(
+            HabitScoringService.get_user_timezone(db, user_id)
+        )
+
+        solve_rows = db.query(UserChallengeHistory.solved_at).filter(
             UserChallengeHistory.user_id == str(user_id)
-        ).distinct().order_by(
-            cast(UserChallengeHistory.solved_at, Date).desc()
         ).all()
 
-        if not solve_dates:
+        if not solve_rows:
             return 0
 
-        dates_set = {row[0] for row in solve_dates}
-        today = date.today()
+        dates_set = {
+            HabitScoringService._to_local_dt(row[0], user_tz).date()
+            for row in solve_rows
+            if row[0] is not None
+        }
+        if not dates_set:
+            return 0
+
+        today = datetime.now(timezone.utc).astimezone(user_tz).date()
         yesterday = today - timedelta(days=1)
 
         if today in dates_set:
@@ -55,13 +83,12 @@ class HabitScoringService:
     def calculate_wake_up_consistency(db: Session, user_id: UUID) -> float:
         """
         Calculates wake-up consistency percentage by comparing scheduled alarm times
-        against actual solve timestamps, converted to the user's local timezone.
+        against actual solve timestamps, converted to the user's local timezone
+        with midnight wraparound handling.
         """
-        user_tz_str = HabitScoringService.get_user_timezone(db, user_id)
-        try:
-            user_tz = ZoneInfo(user_tz_str)
-        except Exception:
-            user_tz = ZoneInfo("UTC")
+        user_tz = HabitScoringService._resolve_zoneinfo(
+            HabitScoringService.get_user_timezone(db, user_id)
+        )
 
         active_alarms = db.query(Alarm).filter(
             Alarm.user_id == user_id,
@@ -83,7 +110,7 @@ class HabitScoringService:
         if not target_minutes_list:
             return 100.0
 
-        avg_target_minutes = sum(target_minutes_list) / len(target_minutes_list)
+        avg_target_minutes = HabitScoringService._circular_mean_minutes(target_minutes_list)
 
         # Fetch recent user solve logs (last 30 days)
         cutoff_date = datetime.utcnow() - timedelta(days=30)
@@ -98,11 +125,11 @@ class HabitScoringService:
         variances = []
         for solve in solves:
             # Convert UTC solved_at timestamp to the user's local timezone
-            utc_dt = solve.solved_at.replace(tzinfo=ZoneInfo("UTC"))
-            local_dt = utc_dt.astimezone(user_tz)
+            local_dt = HabitScoringService._to_local_dt(solve.solved_at, user_tz)
 
             solve_minutes = local_dt.hour * 60 + local_dt.minute
-            diff = abs(solve_minutes - avg_target_minutes)
+            raw_diff = abs(solve_minutes - avg_target_minutes)
+            diff = min(raw_diff, 1440.0 - raw_diff)
 
             # Penalize variance
             if diff <= 10:
@@ -111,7 +138,7 @@ class HabitScoringService:
                 score = 100.0 - ((diff - 10) * 2.5)
             else:
                 score = max(0.0, 50.0 - ((diff - 30) * 1.0))
-            
+
             variances.append(score)
 
         return round(float(np.mean(variances)), 1)
@@ -119,9 +146,13 @@ class HabitScoringService:
     @staticmethod
     def calculate_sleep_adherence(db: Session, user_id: UUID) -> float:
         """
-        Calculates sleep schedule adherence based on the standard deviation 
-        of wake-up times over the last 30 days.
+        Calculates sleep schedule adherence based on the circular standard deviation
+        of local wake-up times over the last 30 days (midnight-wrap safe).
         """
+        user_tz = HabitScoringService._resolve_zoneinfo(
+            HabitScoringService.get_user_timezone(db, user_id)
+        )
+
         cutoff_date = datetime.utcnow() - timedelta(days=30)
         solves = db.query(UserChallengeHistory).filter(
             UserChallengeHistory.user_id == str(user_id),
@@ -131,25 +162,36 @@ class HabitScoringService:
         if len(solves) < 2:
             return 100.0
 
-        solve_minutes = [s.solved_at.hour * 60 + s.solved_at.minute for s in solves]
-        std_dev = float(np.std(solve_minutes))
+        solve_minutes = []
+        for s in solves:
+            local_dt = HabitScoringService._to_local_dt(s.solved_at, user_tz)
+            solve_minutes.append(local_dt.hour * 60 + local_dt.minute)
+
+        mean_minutes = HabitScoringService._circular_mean_minutes(solve_minutes)
+        wrapped_diffs = []
+        for m in solve_minutes:
+            raw_diff = abs(m - mean_minutes)
+            wrapped_diffs.append(min(raw_diff, 1440.0 - raw_diff))
+
+        std_dev = float(np.sqrt(np.mean([d ** 2 for d in wrapped_diffs])))
 
         # Penalty factor: higher variance across days drops adherence
         adherence = max(0.0, 100.0 - (std_dev * 1.5))
         return round(adherence, 1)
 
     @staticmethod
-    def calculate_habit_score(user_id: UUID) -> dict:
-        db: Session = SessionLocal()
+    def calculate_habit_score(user_id: UUID, db: Optional[Session] = None) -> dict:
+        owns_session = db is None
+        session: Session = db or SessionLocal()
         try:
             # 0. Streak Days
-            streak_days = HabitScoringService.calculate_streak_days(db, user_id)
+            streak_days = HabitScoringService.calculate_streak_days(session, user_id)
 
             # 1. Real Dynamic Wake-Up Consistency (35%)
-            wake_up_consistency = HabitScoringService.calculate_wake_up_consistency(db, user_id)
+            wake_up_consistency = HabitScoringService.calculate_wake_up_consistency(session, user_id)
 
             # 2. Snooze Penalty (25%)
-            avg_snoozes = db.query(
+            avg_snoozes = session.query(
                 func.avg(SolveTelemetry.snooze_count)
             ).filter(
                 SolveTelemetry.user_id == user_id
@@ -164,22 +206,22 @@ class HabitScoringService:
             )
 
             # 3. Challenge Success Rate (20%)
-            total_telemetry = db.query(func.count(SolveTelemetry.id)).filter(
+            total_telemetry = session.query(func.count(SolveTelemetry.id)).filter(
                 SolveTelemetry.user_id == user_id
             ).scalar() or 0
 
             if total_telemetry == 0:
                 challenge_success_rate = 100.0
             else:
-                successful_solves = db.query(func.count(SolveTelemetry.id)).filter(
+                successful_solves = session.query(func.count(SolveTelemetry.id)).filter(
                     SolveTelemetry.user_id == user_id,
                     SolveTelemetry.attempts <= 3
-                ).scalar() or total_telemetry
+                ).scalar() or 0
                 challenge_success_rate = min(100.0, max(0.0, (float(successful_solves) / float(total_telemetry)) * 100.0))
 
             # 4. Goal Adherence (20%)
             goal_adherence = HabitScoringService.calculate_sleep_adherence(
-                db,
+                session,
                 user_id
             )
 
@@ -204,6 +246,7 @@ class HabitScoringService:
                 }
             }
         finally:
-            db.close()
+            if owns_session:
+                session.close()
 
 habit_service = HabitScoringService()

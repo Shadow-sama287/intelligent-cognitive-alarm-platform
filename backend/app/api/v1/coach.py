@@ -308,15 +308,29 @@ def revoke_coach_client_link(
     """
     Allows a client or coach to revoke/delete the coach-client connection.
     """
-    link = (
-        db.query(CoachClient)
-        .filter(
-            ((CoachClient.coach_id == current_user.id) & (CoachClient.client_id == client_id)) |
-            ((CoachClient.client_id == current_user.id) & (CoachClient.coach_id == client_id)) |
-            (CoachClient.id == client_id)
+    if current_user.role == Role.ADMIN:
+        link = (
+            db.query(CoachClient)
+            .filter(
+                (CoachClient.id == client_id)
+                | (CoachClient.client_id == client_id)
+                | (CoachClient.coach_id == client_id)
+            )
+            .first()
         )
-        .first()
-    )
+    else:
+        link = (
+            db.query(CoachClient)
+            .filter(
+                ((CoachClient.coach_id == current_user.id) & (CoachClient.client_id == client_id))
+                | ((CoachClient.client_id == current_user.id) & (CoachClient.coach_id == client_id))
+                | (
+                    (CoachClient.id == client_id)
+                    & ((CoachClient.coach_id == current_user.id) | (CoachClient.client_id == current_user.id))
+                )
+            )
+            .first()
+        )
 
     if not link:
         raise HTTPException(
@@ -354,7 +368,7 @@ def get_client_telemetry(
         .first()
     )
 
-    if not link and not is_coach_or_admin(current_user):
+    if not link and current_user.role != Role.ADMIN:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Client has not accepted coaching invitation",
@@ -388,10 +402,31 @@ def send_client_advice(
     if not client_id or not message_text:
         raise HTTPException(status_code=400, detail="client_id and message are required")
 
+    try:
+        target_client_uuid = UUID(client_id) if isinstance(client_id, str) else client_id
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid client_id UUID format")
+
+    if current_user.role != Role.ADMIN:
+        link = (
+            db.query(CoachClient)
+            .filter(
+                CoachClient.coach_id == current_user.id,
+                CoachClient.client_id == target_client_uuid,
+                CoachClient.status == CoachStatus.ACCEPTED,
+            )
+            .first()
+        )
+        if not link:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="No accepted coaching relationship with this client",
+            )
+
     from app.models.user import CoachAdvice
     advice_record = CoachAdvice(
         coach_id=current_user.id,
-        client_id=UUID(client_id) if isinstance(client_id, str) else client_id,
+        client_id=target_client_uuid,
         message=message_text,
         is_acknowledged=False,
     )

@@ -9,10 +9,10 @@ import { mobileApi } from "../services/api";
 import RingerScreen from "./RingerScreen";
 import {
   requestNotificationPermissions,
-  syncAllAlarms,
   triggerTestAlarm,
   startRedisSessionForAlarm,
 } from "../services/notificationService";
+import { syncAllAlarms } from "../services/nativeAlarmService";
 import { useTheme, spacing, radius, cardActiveGlow } from "../theme";
 
 const DAYS_OPTIONS = [
@@ -339,6 +339,7 @@ export default function AlarmsScreen() {
                 <Picker.Item label="Math Problems" value="math" />
                 <Picker.Item label="Logic Puzzles" value="logic" />
                 <Picker.Item label="Memory Challenges" value="memory" />
+                <Picker.Item label="Stroop Color Test" value="stroop" />
                 <Picker.Item label="Word Games" value="word" />
                 <Picker.Item label="Pattern Recognition" value="pattern" />
                 <Picker.Item label="Riddles" value="riddles" />

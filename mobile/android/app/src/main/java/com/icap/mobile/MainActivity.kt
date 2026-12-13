@@ -1,5 +1,6 @@
 package com.icap.mobile
 
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -8,6 +9,8 @@ import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
 import com.facebook.react.defaults.DefaultReactActivityDelegate
+import com.icap.mobile.alarm.AlarmModule
+import com.icap.mobile.alarm.AlarmStorage
 
 import expo.modules.ReactActivityDelegateWrapper
 
@@ -19,14 +22,38 @@ class MainActivity : ReactActivity() {
     setTheme(R.style.AppTheme);
     super.onCreate(null)
 
+    applyAlarmLockScreenFlags(intent)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    applyAlarmLockScreenFlags(intent)
+
+    if (intent.getBooleanExtra("from_alarm", false)) {
+      val alarmId = intent.getStringExtra("alarm_id") ?: return
+      val title = intent.getStringExtra("title") ?: "Alarm Ringing!"
+      val category = intent.getStringExtra("category") ?: "math"
+      AlarmStorage.setPendingAlarm(applicationContext, alarmId, title, category)
+      AlarmModule.emitAlarmTriggered(alarmId, title, category)
+    }
+  }
+
+  private fun applyAlarmLockScreenFlags(launchIntent: Intent?) {
+    val isFromAlarm = launchIntent?.getBooleanExtra("from_alarm", false) == true
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-      setShowWhenLocked(true)
-      setTurnScreenOn(true)
-    } else {
+      setShowWhenLocked(isFromAlarm)
+      setTurnScreenOn(isFromAlarm)
+    } else if (isFromAlarm) {
       window.addFlags(
         WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
         WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
         WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+      )
+    } else {
+      window.clearFlags(
+        WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+        WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
       )
     }
   }

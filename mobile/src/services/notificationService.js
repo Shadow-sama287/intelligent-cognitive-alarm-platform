@@ -179,10 +179,11 @@ export async function cancelAlarmNotification(alarmId) {
  * @param {number} snoozeMinutes - Minutes until re-ring (default: 5)
  * @returns {string} The scheduled notification ID
  */
-export async function scheduleSnoozeNotification(alarm, snoozeMinutes = 5) {
+export async function scheduleSnoozeNotification(alarm, snoozeMinutes = 5, sessionId = null) {
   const triggerTime = Date.now() + snoozeMinutes * 60 * 1000;
   const channelId = await createAlarmChannel();
-  const notificationId = `snooze-${alarm.id}`;
+  const alarmIdStr = String(alarm?.id || 'local');
+  const notificationId = `snooze-${alarmIdStr}`;
 
   // Cancel any previous snooze trigger for this alarm first (prevents duplicates)
   try { await notifee.cancelNotification(notificationId); } catch (_) {}
@@ -190,12 +191,13 @@ export async function scheduleSnoozeNotification(alarm, snoozeMinutes = 5) {
   await notifee.createTriggerNotification(
     {
       id: notificationId,
-      title: `⏰ Snoozed Alarm Ringing! (${alarm.title || 'Wake up!'})`,
+      title: `⏰ Snoozed Alarm Ringing! (${alarm?.title || 'Wake up!'})`,
       body: 'Your snooze duration has ended. Complete the challenge now!',
       data: {
-        alarm_id: String(alarm.id),
-        category: alarm.challenge_category || 'math',
+        alarm_id: alarmIdStr,
+        category: alarm?.challenge_category || 'math',
         type: 'SNOOZE_RE_RING',
+        ...(sessionId ? { session_id: String(sessionId) } : {}),
       },
       android: {
         channelId,
@@ -236,10 +238,10 @@ export async function cancelNotificationById(notificationId) {
  */
 export async function cancelAllDisplayedNotifications() {
   try {
-    await notifee.cancelAllNotifications();
-    console.log('[Notifee] Cancelled all displayed notifications');
+    await notifee.cancelDisplayedNotifications();
+    console.log('[Notifee] Cancelled all displayed notifications (triggers preserved)');
   } catch (e) {
-    console.error('[Notifee] Error cancelling all notifications:', e);
+    console.error('[Notifee] Error cancelling displayed notifications:', e);
   }
 }
 
@@ -250,14 +252,17 @@ export async function cancelAllDisplayedNotifications() {
 
 /**
  * Syncs all database alarms with OS-level Notifee triggers.
- * Cancels all existing triggers first, then re-schedules active ones.
+ * Cancels only regular `alarm-*` triggers so active `snooze-*` triggers are preserved.
  */
 export async function syncAllAlarms(alarmsList) {
   if (!Array.isArray(alarmsList)) return;
 
   try {
-    // Cancel all existing scheduled triggers safely
-    await notifee.cancelTriggerNotifications();
+    const existingIds = await notifee.getTriggerNotificationIds();
+    const regularAlarmIds = existingIds.filter((id) => id.startsWith('alarm-'));
+    if (regularAlarmIds.length > 0) {
+      await notifee.cancelTriggerNotifications(regularAlarmIds);
+    }
 
     // Re-schedule only active alarms
     for (const alarm of alarmsList) {
@@ -270,6 +275,17 @@ export async function syncAllAlarms(alarmsList) {
   } catch (e) {
     console.error('[Notifee] Error syncing alarms:', e);
   }
+}
+
+/**
+ * Re-rings an existing snoozed Redis session on the backend, preserving
+ * snooze_count, escalated difficulty, and time penalties.
+ */
+export async function reRingSnoozedSession(sessionId) {
+  const res = await mobileApi.post('/sessions/re-ring', null, {
+    params: { session_id: sessionId },
+  });
+  return res.data?.data || res.data;
 }
 
 // ─────────────────────────────────────────────────────────

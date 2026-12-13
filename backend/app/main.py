@@ -17,11 +17,14 @@ from app.api.v1.analytics import router as analytics_router
 from app.api.v1.coach import router as coach_router
 from app.api.v1.reports import router as reports_router
 from app.services.scheduler import start_scheduler
+from app.core.rate_limiter import RateLimitMiddleware
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
     openapi_url=f"{settings.API_V1_STR}/openapi.json"
 )
+
+app.add_middleware(RateLimitMiddleware)
 
 origins = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
 app.add_middleware(

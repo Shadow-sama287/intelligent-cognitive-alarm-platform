@@ -46,3 +46,60 @@ mobileApi.interceptors.request.use(async (config) => {
   }
   return config;
 });
+
+let mobileRefreshPromise = null;
+
+mobileApi.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    const originalRequest = error.config;
+    const status = error.response?.status;
+    const url = originalRequest?.url || '';
+
+    if (
+      status === 401 &&
+      originalRequest &&
+      !originalRequest._retry &&
+      !url.includes('/auth/login') &&
+      !url.includes('/auth/register') &&
+      !url.includes('/auth/refresh')
+    ) {
+      const refreshToken = await AsyncStorage.getItem('refresh_token');
+      if (!refreshToken) {
+        return Promise.reject(error);
+      }
+
+      originalRequest._retry = true;
+      try {
+        if (!mobileRefreshPromise) {
+          mobileRefreshPromise = axios
+            .post(`${API_BASE}/auth/refresh`, { refresh_token: refreshToken }, { timeout: 10000 })
+            .then(async (res) => {
+              const newAccess = res.data?.access_token;
+              const newRefresh = res.data?.refresh_token;
+              if (!newAccess) {
+                throw new Error('Missing access token in refresh response');
+              }
+              await AsyncStorage.setItem('user_token', newAccess);
+              if (newRefresh) {
+                await AsyncStorage.setItem('refresh_token', newRefresh);
+              }
+              return newAccess;
+            })
+            .finally(() => {
+              mobileRefreshPromise = null;
+            });
+        }
+
+        const newToken = await mobileRefreshPromise;
+        originalRequest.headers.Authorization = `Bearer ${newToken}`;
+        return mobileApi(originalRequest);
+      } catch (refreshError) {
+        await AsyncStorage.multiRemove(['user_token', 'refresh_token']);
+        return Promise.reject(refreshError);
+      }
+    }
+
+    return Promise.reject(error);
+  }
+);

@@ -1,4 +1,4 @@
-import { NativeModules, Platform } from 'react-native';
+import { NativeModules, NativeEventEmitter, Platform } from 'react-native';
 import * as NotifeeService from './notificationService';
 
 const { AlarmModule } = NativeModules;
@@ -14,7 +14,8 @@ export const isNativeModuleAvailable = () => {
 };
 
 /**
- * Schedules an exact alarm via Kotlin AlarmModule or Notifee fallback.
+ * Schedules an exact alarm via Kotlin AlarmModule (with days_of_week persistence)
+ * or Notifee fallback.
  */
 export async function scheduleAlarm(alarm) {
   if (!alarm || !alarm.is_active || !alarm.alarm_time) return;
@@ -23,11 +24,18 @@ export async function scheduleAlarm(alarm) {
   const timeStr = alarm.alarm_time; // "HH:MM"
   const category = alarm.challenge_category || 'math';
   const title = alarm.title || 'Alarm Ringing!';
+  const daysOfWeek = Array.isArray(alarm.days_of_week)
+    ? alarm.days_of_week.join(',')
+    : String(alarm.days_of_week || '');
 
   if (isNativeModuleAvailable()) {
     try {
-      console.log(`[NativeAlarm] Scheduling exact alarm ${alarmId} for ${timeStr} via Kotlin module`);
-      await AlarmModule.scheduleAlarm(alarmId, timeStr, title, category);
+      console.log(`[NativeAlarm] Scheduling exact alarm ${alarmId} for ${timeStr} (${daysOfWeek || 'daily'}) via Kotlin module`);
+      if (typeof AlarmModule.scheduleAlarmWithDays === 'function') {
+        await AlarmModule.scheduleAlarmWithDays(alarmId, timeStr, title, category, daysOfWeek);
+      } else {
+        await AlarmModule.scheduleAlarm(alarmId, timeStr, title, category);
+      }
       return `native-${alarmId}`;
     } catch (e) {
       console.error('[NativeAlarm] Native module failed, falling back to Notifee:', e);
@@ -70,15 +78,64 @@ export async function stopRingtone() {
     }
   }
 
-  // Clear any active Notifee notification status bar alerts
+  // Clear any active Notifee notification status bar alerts (preserving future triggers)
   await NotifeeService.cancelAllDisplayedNotifications();
 }
 
 /**
- * Syncs active alarms array.
+ * Retrieves any pending alarm that launched the app from native AlarmService.
+ */
+export async function getPendingAlarm() {
+  if (isNativeModuleAvailable() && typeof AlarmModule.getPendingAlarm === 'function') {
+    try {
+      return await AlarmModule.getPendingAlarm();
+    } catch (e) {
+      console.error('[NativeAlarm] Error reading pending alarm:', e);
+    }
+  }
+  return null;
+}
+
+/**
+ * Clears the pending native alarm flag once handled by JS.
+ */
+export async function clearPendingAlarm() {
+  if (isNativeModuleAvailable() && typeof AlarmModule.clearPendingAlarm === 'function') {
+    try {
+      await AlarmModule.clearPendingAlarm();
+    } catch (e) {
+      console.error('[NativeAlarm] Error clearing pending alarm:', e);
+    }
+  }
+}
+
+/**
+ * Subscribes to live native alarm trigger events while the app is running.
+ */
+export function subscribeNativeAlarmEvents(callback) {
+  if (!isNativeModuleAvailable()) {
+    return () => {};
+  }
+  try {
+    const emitter = new NativeEventEmitter(AlarmModule);
+    const sub = emitter.addListener('onNativeAlarmTriggered', callback);
+    return () => sub.remove();
+  } catch (e) {
+    console.warn('[NativeAlarm] Could not subscribe to native alarm events:', e);
+    return () => {};
+  }
+}
+
+/**
+ * Syncs active alarms array across native Android AlarmManager (or Notifee fallback).
  */
 export async function syncAllAlarms(alarmsList) {
   if (!Array.isArray(alarmsList)) return;
+
+  if (!isNativeModuleAvailable()) {
+    await NotifeeService.syncAllAlarms(alarmsList);
+    return;
+  }
 
   for (const alarm of alarmsList) {
     if (alarm.is_active) {

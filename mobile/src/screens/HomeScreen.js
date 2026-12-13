@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import { View, Text, FlatList, StyleSheet, Switch } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { mobileApi } from "../services/api";
+import { syncAllAlarms } from "../services/nativeAlarmService";
 import { useTheme, spacing, radius, cardActiveGlow } from "../theme";
 
 export default function HomeScreen() {
@@ -11,10 +12,14 @@ export default function HomeScreen() {
   const [snoozedSession, setSnoozedSession] = useState(null);
   const [ttlSeconds, setTtlSeconds] = useState(0);
 
-  const loadAlarms = async () => {
+  const loadAlarms = async (shouldSync = false) => {
     try {
       const res = await mobileApi.get("/alarms");
-      setAlarms(res.data.data);
+      const fetched = res.data.data || [];
+      setAlarms(fetched);
+      if (shouldSync) {
+        await syncAllAlarms(fetched);
+      }
     } catch (e) {
       console.error(e);
     }
@@ -68,7 +73,7 @@ export default function HomeScreen() {
   const toggleSwitch = async (id) => {
     try {
       await mobileApi.put(`/alarms/${id}/toggle`);
-      loadAlarms();
+      await loadAlarms(true);
     } catch (e) {
       console.error(e);
     }

@@ -1,19 +1,48 @@
-import React, { useState, useEffect } from "react";
-import { Modal, View, Text, TextInput, TouchableOpacity, StyleSheet, SafeAreaView, Alert } from "react-native";
+import React, { useState, useEffect, useMemo } from "react";
+import {
+  Modal,
+  View,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+  SafeAreaView,
+  ScrollView,
+  KeyboardAvoidingView,
+  Platform,
+  Alert,
+} from "react-native";
 import { Audio } from "expo-av";
 import { mobileApi } from "../services/api";
 import { scheduleSnoozeNotification } from "../services/notificationService";
+import { isAnswerCorrect } from "../services/localChallengeEngine";
+import SnoozePenaltyBanner from "../components/SnoozePenaltyBanner";
+import ChallengeCard from "../components/ChallengeCard";
 import { useTheme, spacing, radius } from "../theme";
 
-export default function RingerScreen({ visible, sessionData, onDismissSuccess, stopSoundExternally }) {
+const BUNDLED_ALARM_SOUND = require("../../assets/alarm_ringtone.wav");
+
+export default function RingerScreen({
+  visible,
+  sessionData,
+  onDismissSuccess,
+  stopSoundExternally,
+}) {
   const { colors } = useTheme();
-  const styles = makeStyles(colors);
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const [activeSession, setActiveSession] = useState(sessionData);
   const [answer, setAnswer] = useState("");
   const [loading, setLoading] = useState(false);
   const [snoozing, setSnoozing] = useState(false);
   const [localSound, setLocalSound] = useState(null);
+  const [attempts, setAttempts] = useState(1);
+  const [startTime, setStartTime] = useState(Date.now());
 
-  // Play alarm sound locally ONLY IF no external sound controller is provided
+  useEffect(() => {
+    setActiveSession(sessionData);
+    setAnswer("");
+  }, [sessionData]);
+
+  // Play bundled offline alarm sound locally ONLY IF no external sound controller is provided
   useEffect(() => {
     let soundObject = null;
 
@@ -27,7 +56,7 @@ export default function RingerScreen({ visible, sessionData, onDismissSuccess, s
           });
 
           const { sound: newSound } = await Audio.Sound.createAsync(
-            { uri: "https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3" },
+            BUNDLED_ALARM_SOUND,
             { shouldPlay: true, isLooping: true, volume: 1.0 }
           );
 
@@ -62,26 +91,43 @@ export default function RingerScreen({ visible, sessionData, onDismissSuccess, s
     }
   };
 
-  const [attempts, setAttempts] = useState(1);
-  const [startTime, setStartTime] = useState(Date.now());
-
   useEffect(() => {
     if (visible) {
       setStartTime(Date.now());
       setAttempts(1);
+      setAnswer("");
     }
   }, [visible]);
 
-  if (!sessionData) return null;
-  const challenge = sessionData.challenge;
+  const challenge = activeSession?.challenge;
+
+  if (!activeSession) return null;
+
+  const scheduleFallbackSnooze = async (sessionId = null) => {
+    try {
+      const alarmObj = activeSession?.alarm || {
+        id: activeSession?.alarm_id || "local",
+        title: activeSession?.alarm_title || "Wake up!",
+        challenge_category:
+          activeSession?.category || challenge?.category || "math",
+      };
+      await scheduleSnoozeNotification(alarmObj, 5, sessionId);
+    } catch (e) {
+      console.warn("[Snooze] Could not schedule re-ring notification:", e);
+    }
+  };
 
   const handleSnooze = async () => {
     try {
       setSnoozing(true);
-      await stopSound();
 
-      if (sessionData.is_local || !sessionData.session_id) {
-        Alert.alert("Alarm Snoozed", "Alarm snoozed for 5 minutes. Get ready!");
+      if (activeSession.is_local || !activeSession.session_id) {
+        await stopSound();
+        await scheduleFallbackSnooze(null);
+        Alert.alert(
+          "Alarm Snoozed",
+          "Alarm snoozed for 5 minutes. Get ready!"
+        );
         setAnswer("");
         if (onDismissSuccess) {
           onDismissSuccess();
@@ -89,25 +135,18 @@ export default function RingerScreen({ visible, sessionData, onDismissSuccess, s
         return;
       }
 
-      // Online Backend Snooze with DDA penalty
+      // Online Backend Snooze — MUST succeed BEFORE stopping alarm sound!
       const response = await mobileApi.post("/sessions/snooze", null, {
-        params: { session_id: sessionData.session_id }
+        params: { session_id: activeSession.session_id },
       });
 
-      const message = response.data?.message || "Alarm snoozed successfully!";
+      await stopSound();
+      const message =
+        response.data?.message || "Alarm snoozed successfully!";
       Alert.alert("Alarm Snoozed", message);
 
-      // Schedule OS-level re-ring trigger for +5 minutes (critical — without this the alarm never re-rings)
-      try {
-        const alarmObj = sessionData?.alarm || {
-          id: sessionData?.alarm_id,
-          title: sessionData?.alarm_title,
-          challenge_category: sessionData?.category,
-        };
-        await scheduleSnoozeNotification(alarmObj, 5);
-      } catch (e) {
-        console.warn('[Snooze] Could not schedule re-ring notification:', e);
-      }
+      // Schedule OS-level re-ring trigger for +5 minutes with session_id for escalation
+      await scheduleFallbackSnooze(activeSession.session_id);
 
       setAnswer("");
       if (onDismissSuccess) {
@@ -116,10 +155,18 @@ export default function RingerScreen({ visible, sessionData, onDismissSuccess, s
     } catch (error) {
       console.error("Snooze Error:", error.response?.data || error);
       const detail = error.response?.data?.detail || "Unable to snooze alarm.";
-      
+
       // If backend session expired in Redis, fallback gracefully to local snooze
-      if (error.response?.status === 404 && detail.includes("Session expired")) {
-        Alert.alert("Alarm Snoozed", "Alarm snoozed for 5 minutes. Get ready!");
+      if (
+        error.response?.status === 404 &&
+        String(detail).includes("Session expired")
+      ) {
+        await stopSound();
+        await scheduleFallbackSnooze(null);
+        Alert.alert(
+          "Alarm Snoozed",
+          "Alarm snoozed for 5 minutes. Get ready!"
+        );
         setAnswer("");
         if (onDismissSuccess) {
           onDismissSuccess();
@@ -127,42 +174,49 @@ export default function RingerScreen({ visible, sessionData, onDismissSuccess, s
         return;
       }
 
-      Alert.alert("Snooze Denied", detail);
+      // Snooze rejected (e.g., snooze limit reached) — alarm keeps ringing!
+      Alert.alert(
+        "Snooze Denied",
+        typeof detail === "string" ? detail : "Unable to snooze alarm."
+      );
     } finally {
       setSnoozing(false);
     }
   };
 
-  const handleSubmit = async () => {
-    if (!answer.trim()) {
+  const handleSubmit = async (overrideAnswer) => {
+    if (loading || snoozing) return;
+
+    const rawAnswer =
+      typeof overrideAnswer === "string" ? overrideAnswer : answer;
+
+    if (!rawAnswer || !rawAnswer.trim()) {
       Alert.alert("Validation", "Please enter your answer.");
       return;
     }
 
-    // Handle Local Offline Challenge Verification
-    if (sessionData.is_local || challenge?.is_local) {
-      // Normalize answer to handle LLM formatting quirks (trailing punctuation, articles, float strings)
-      const normalizeAns = (s) => {
-        let v = String(s).trim().toLowerCase()
-          .replace(/^[^\w\s]+|[^\w\s]+$/, '')
-          .replace(/^(a|an|the)\s+/, '');
-        const n = parseFloat(v);
-        if (!isNaN(n)) v = Number.isInteger(n) ? String(n) : String(n);
-        return v.trim();
-      };
-
-      if (normalizeAns(answer) === normalizeAns(challenge?.correct_answer || '')) {
+    // Handle Local Offline Challenge Verification using shared strict normalizer
+    if (activeSession.is_local || challenge?.is_local) {
+      if (
+        isAnswerCorrect(
+          rawAnswer,
+          challenge?.correct_answer || "",
+          challenge?.category || activeSession?.category || ""
+        )
+      ) {
         await stopSound();
-        const solveTimeSeconds = Math.round((Date.now() - startTime) / 1000) || 5;
+        const solveTimeSeconds =
+          Math.round((Date.now() - startTime) / 1000) || 5;
 
-        // Queue solve telemetry locally for auto-sync when online
-        const { queueOfflineTelemetry } = require('../services/offlineTelemetryService');
+        const {
+          queueOfflineTelemetry,
+        } = require("../services/offlineTelemetryService");
         await queueOfflineTelemetry({
-          category: challenge?.category || 'math',
-          difficulty: challenge?.difficulty || 'medium',
+          category: challenge?.category || "math",
+          difficulty: challenge?.difficulty || "medium",
           solve_time_seconds: solveTimeSeconds,
           attempts: attempts,
-          snooze_count: 0,
+          snooze_count: activeSession.snooze_count || 0,
           timestamp: new Date().toISOString(),
         });
 
@@ -176,7 +230,7 @@ export default function RingerScreen({ visible, sessionData, onDismissSuccess, s
           onDismissSuccess();
         }
       } else {
-        setAttempts(prev => prev + 1);
+        setAttempts((prev) => prev + 1);
         setAnswer("");
         Alert.alert("Incorrect", "Wrong answer! Alarm keeps ringing!");
       }
@@ -187,14 +241,13 @@ export default function RingerScreen({ visible, sessionData, onDismissSuccess, s
     try {
       setLoading(true);
       const response = await mobileApi.post("/challenges/verify", {
-        session_id: sessionData.session_id,
-        user_answer: answer.trim(),
+        session_id: activeSession.session_id,
+        user_answer: rawAnswer.trim(),
       });
 
       const result = response.data.data;
 
       if (result.is_correct && result.session_cleared) {
-        // Full streak completed — dismiss alarm entirely
         await stopSound();
         Alert.alert(
           "Alarm Dismissed! 🎉",
@@ -204,71 +257,148 @@ export default function RingerScreen({ visible, sessionData, onDismissSuccess, s
         if (onDismissSuccess) {
           onDismissSuccess();
         }
-      } else if (result.is_correct && !result.session_cleared) {
+      } else if (
+        result.is_correct &&
+        !result.session_cleared &&
+        result.new_challenge
+      ) {
         // Streak step N of M complete — load next challenge, keep ringer open
-        Alert.alert("Step Complete! ✅", result.message || "Keep going! Solve the next challenge.");
+        Alert.alert(
+          "Step Complete! ✅",
+          response.data?.message || "Keep going! Solve the next challenge."
+        );
         setAnswer("");
-        setSessionData(prev => ({ ...prev, challenge: result.new_challenge }));
+        setActiveSession((prev) => ({
+          ...prev,
+          challenge: {
+            ...result.new_challenge,
+            _uid: `step-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          },
+          current_streak:
+            result.current_streak !== undefined
+              ? result.current_streak
+              : (prev?.current_streak || 0) + 1,
+          required_streak:
+            result.required_streak !== undefined
+              ? result.required_streak
+              : prev?.required_streak,
+          time_limit_seconds:
+            result.new_challenge?.time_limit_seconds ||
+            prev?.time_limit_seconds,
+        }));
+      } else if (result.time_expired && result.new_challenge) {
+        // Time limit expired — load regenerated challenge, keep ringer open
+        Alert.alert(
+          "Time Expired ⏱️",
+          response.data?.message || "Time's up! Solve the new challenge."
+        );
+        setAnswer("");
+        setActiveSession((prev) => ({
+          ...prev,
+          challenge: {
+            ...result.new_challenge,
+            _uid: `timeout-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          },
+          time_limit_seconds:
+            result.new_challenge?.time_limit_seconds ||
+            prev?.time_limit_seconds,
+        }));
       } else {
         setAnswer("");
         Alert.alert("Incorrect", "Wrong answer! Alarm keeps ringing!");
       }
     } catch (error) {
       console.error(error.response?.data || error);
-      Alert.alert("Verification Failed", error.response?.data?.detail || "Unable to verify answer.");
+      const detail = error.response?.data?.detail;
+      Alert.alert(
+        "Verification Failed",
+        typeof detail === "string" ? detail : "Unable to verify answer."
+      );
     } finally {
       setLoading(false);
     }
   };
 
+  const remainingTimeLimit = Math.max(
+    10,
+    (activeSession.time_limit_seconds || challenge?.time_limit_seconds || 60) -
+      (activeSession.time_penalty_seconds || 0)
+  );
+
+  const requiredStreak = Number(activeSession?.required_streak || 1);
+  const currentStep = Math.min(
+    Number(activeSession?.current_streak || 0) + 1,
+    requiredStreak
+  );
+
   return (
-    <Modal visible={visible} animationType="slide" transparent={false} onRequestClose={() => {}}>
+    <Modal
+      visible={visible}
+      animationType="slide"
+      transparent={false}
+      onRequestClose={() => {}}
+    >
       <SafeAreaView style={styles.container}>
-        <View style={styles.content}>
-          <Text style={styles.title}>⏰ Wake Up!</Text>
-          <Text style={styles.subtitle}>Solve the challenge to dismiss the alarm</Text>
-
-          {sessionData?.snooze_count > 0 && (
-            <SnoozePenaltyBanner
-              snoozeCount={sessionData.snooze_count}
-              currentDifficulty={sessionData.difficulty || challenge?.difficulty || "hard"}
-              timeLimitSeconds={sessionData.time_penalty_seconds || sessionData.time_limit_seconds || 30}
-            />
-          )}
-          
-          <View style={styles.challengeBox}>
-            <Text style={styles.challengeText}>
-              {challenge?.prompt || "Loading challenge..."}
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+        >
+          <ScrollView
+            contentContainerStyle={styles.content}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <Text style={styles.title}>⏰ Wake Up!</Text>
+            <Text style={styles.subtitle}>
+              Solve the challenge to dismiss the alarm
             </Text>
-          </View>
 
-          <TextInput
-            style={styles.input}
-            placeholder="Enter your answer"
-            value={answer}
-            onChangeText={setAnswer}
-            autoCapitalize="none"
-            autoFocus
-          />
+            {requiredStreak > 1 && (
+              <View style={styles.streakBadge}>
+                <Text style={styles.streakBadgeText}>
+                  🔥 Streak Challenge — Step {currentStep} of {requiredStreak}
+                </Text>
+              </View>
+            )}
 
-          <View style={styles.actionContainer}>
-            <TouchableOpacity
-              style={[styles.button, (loading || snoozing) && { opacity: 0.7 }]}
-              onPress={handleSubmit}
-              disabled={loading || snoozing}
-            >
-              <Text style={styles.buttonText}>{loading ? "Verifying..." : "Submit Answer"}</Text>
-            </TouchableOpacity>
+            {activeSession?.snooze_count > 0 && (
+              <SnoozePenaltyBanner
+                snoozeCount={activeSession.snooze_count}
+                currentDifficulty={
+                  activeSession.difficulty || challenge?.difficulty || "hard"
+                }
+                timeLimitSeconds={remainingTimeLimit}
+              />
+            )}
 
-            <TouchableOpacity
-              style={[styles.snoozeButton, (loading || snoozing) && { opacity: 0.7 }]}
-              onPress={handleSnooze}
-              disabled={loading || snoozing}
-            >
-              <Text style={styles.snoozeButtonText}>{snoozing ? "Snoozing..." : "💤 Snooze (5 min)"}</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
+            <View style={styles.cardWrapper}>
+              <ChallengeCard
+                challenge={challenge}
+                answer={answer}
+                onChangeAnswer={setAnswer}
+                onSubmitAnswer={handleSubmit}
+                allowHints={false}
+                disabled={loading || snoozing}
+                submitLabel={loading ? "Verifying..." : "Submit Answer"}
+              />
+            </View>
+
+            <View style={styles.actionContainer}>
+              <TouchableOpacity
+                style={[
+                  styles.snoozeButton,
+                  (loading || snoozing) && { opacity: 0.7 },
+                ]}
+                onPress={handleSnooze}
+                disabled={loading || snoozing}
+              >
+                <Text style={styles.snoozeButtonText}>
+                  {snoozing ? "Snoozing..." : "💤 Snooze (5 min)"}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
       </SafeAreaView>
     </Modal>
   );
@@ -276,43 +406,51 @@ export default function RingerScreen({ visible, sessionData, onDismissSuccess, s
 
 function makeStyles(colors) {
   return StyleSheet.create({
-    container:       { flex: 1, backgroundColor: colors.background, justifyContent: "center" },
-    content:         { padding: spacing.lg, alignItems: "center" },
-    title:           { fontSize: 34, fontWeight: "bold", marginBottom: 10, color: colors.onSurface },
-    subtitle:        { fontSize: 16, color: colors.onSurfaceVariant, textAlign: "center", marginBottom: 30 },
-    challengeBox:    {
-      width: "100%",
-      padding: 25,
-      borderRadius: radius.lg,
-      backgroundColor: colors.surfaceContainerLow,
-      borderWidth: 1,
-      borderColor: colors.outlineVariant,
-      elevation: 3,
-      marginBottom: 25,
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
     },
-    challengeText:   { fontSize: 28, fontWeight: "600", textAlign: "center", color: colors.onSurface },
-    input:           {
-      width: "100%",
-      borderWidth: 1,
-      borderColor: colors.outlineVariant,
-      borderRadius: radius.md,
-      padding: 15,
-      fontSize: 22,
-      textAlign: "center",
-      backgroundColor: colors.surfaceContainer,
-      color: colors.onSurface,
-      marginBottom: 25,
-    },
-    actionContainer: { width: "100%", gap: 12 },
-    button:          {
-      width: "100%",
-      backgroundColor: colors.primaryContainer,
-      padding: 16,
-      borderRadius: radius.md,
+    content: {
+      flexGrow: 1,
+      justifyContent: "center",
+      padding: spacing.lg,
       alignItems: "center",
     },
-    buttonText:      { color: colors.onPrimary, fontWeight: "bold", fontSize: 18 },
-    snoozeButton:    {
+    title: {
+      fontSize: 34,
+      fontWeight: "bold",
+      marginBottom: 8,
+      color: colors.onSurface,
+    },
+    subtitle: {
+      fontSize: 15,
+      color: colors.onSurfaceVariant,
+      textAlign: "center",
+      marginBottom: spacing.md,
+    },
+    streakBadge: {
+      backgroundColor: colors.tertiaryContainer,
+      borderWidth: 1,
+      borderColor: colors.tertiary,
+      borderRadius: radius.full,
+      paddingHorizontal: 14,
+      paddingVertical: 6,
+      marginBottom: spacing.md,
+    },
+    streakBadgeText: {
+      fontSize: 13,
+      fontWeight: "800",
+      color: colors.onTertiaryContainer,
+    },
+    cardWrapper: {
+      width: "100%",
+      marginBottom: spacing.md,
+    },
+    actionContainer: {
+      width: "100%",
+      gap: 12,
+    },
+    snoozeButton: {
       width: "100%",
       backgroundColor: colors.surfaceContainerHigh,
       borderWidth: 1.5,
@@ -321,7 +459,10 @@ function makeStyles(colors) {
       borderRadius: radius.md,
       alignItems: "center",
     },
-    snoozeButtonText: { color: colors.amberAccent, fontWeight: "bold", fontSize: 17 },
+    snoozeButtonText: {
+      color: colors.amberAccent,
+      fontWeight: "bold",
+      fontSize: 17,
+    },
   });
 }
-

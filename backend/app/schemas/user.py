@@ -10,8 +10,13 @@ class UserBase(BaseModel):
     full_name: str
     role: Role = Role.USER
 
-class UserCreate(UserBase):
-    password: str
+class UserCreate(BaseModel):
+    email: EmailStr
+    full_name: str = Field(..., min_length=1, max_length=120)
+    password: str = Field(..., min_length=8)
+
+class RefreshTokenRequest(BaseModel):
+    refresh_token: str
 
 class UserProfileResponse(BaseModel):
     preferred_wake_time: str

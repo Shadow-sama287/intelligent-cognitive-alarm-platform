@@ -21,7 +21,7 @@ from reportlab.platypus import (
 )
 
 from app.db.session import get_db
-from app.models.user import User, Role, UserProfile
+from app.models.user import User, Role, UserProfile, CoachClient, CoachStatus
 from app.models.telemetry import SolveTelemetry
 from app.models.challenge_history import UserChallengeHistory
 from app.models.alarm import Alarm
@@ -29,6 +29,7 @@ from app.api.deps import get_current_user
 from app.services.habit_service import habit_service, HabitScoringService
 from app.services.telemetry_service import telemetry_service
 from app.ml.recommendation_engine import recommendation_engine
+from app.ml.anomaly_detector import anomaly_detector
 
 router = APIRouter()
 
@@ -61,6 +62,22 @@ def _get_target_user(
             status_code=status.HTTP_404_NOT_FOUND, detail="Target user not found."
         )
 
+    if current_user.role == Role.COACH:
+        link = (
+            db.query(CoachClient)
+            .filter(
+                CoachClient.coach_id == current_user.id,
+                CoachClient.client_id == target_uuid,
+                CoachClient.status == CoachStatus.ACCEPTED,
+            )
+            .first()
+        )
+        if not link:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="No accepted coaching relationship with this user.",
+            )
+
     return target_user
 
 
@@ -78,13 +95,18 @@ async def export_pdf_report(
     target_user = _get_target_user(user_id, current_user, db)
 
     # 1. Fetch Habit Score & Analytics Data
-    score_data = habit_service.calculate_habit_score(target_user.id)
+    score_data = habit_service.calculate_habit_score(target_user.id, db=db)
     overall_score = score_data.get("habit_score", 0.0)
     breakdown = score_data.get("breakdown", {})
 
     streak_days = HabitScoringService.calculate_streak_days(db, target_user.id)
     history = telemetry_service.get_user_solve_history(target_user.id, limit=10)
-    recommendations = recommendation_engine.generate_recommendations(score_data, history)
+    anomaly_data = anomaly_detector.detect_user_anomalies(target_user.id, db=db)
+    recommendations = recommendation_engine.generate_recommendations(
+        breakdown,
+        history,
+        anomalies=anomaly_data.get("anomalies", []),
+    )
     trends = telemetry_service.get_daily_trends(target_user.id, days=7)
     cat_perf = telemetry_service.get_category_performance(target_user.id, days=30)
     user_alarms = db.query(Alarm).filter(Alarm.user_id == target_user.id).all()
@@ -250,9 +272,9 @@ async def export_pdf_report(
             Paragraph(f"Snooze Penalty Score: {breakdown.get('snooze_penalty', 0.0)} / 100.", cell_normal),
         ],
         [
-            Paragraph("Challenge Speed Score", cell_normal),
-            Paragraph(f"{breakdown.get('challenge_speed', 0.0)} / 100", cell_normal),
-            Paragraph("Calculated speed score based on challenge solve duration.", cell_normal),
+            Paragraph("Challenge Success Rate", cell_normal),
+            Paragraph(f"{breakdown.get('success_rate', 0.0)}%", cell_normal),
+            Paragraph("Percentage of challenges solved within 3 attempts.", cell_normal),
         ],
         [
             Paragraph("Goal Adherence", cell_normal),
@@ -463,7 +485,7 @@ async def export_excel_report(
     """
     target_user = _get_target_user(user_id, current_user, db)
 
-    score_data = habit_service.calculate_habit_score(target_user.id)
+    score_data = habit_service.calculate_habit_score(target_user.id, db=db)
     overall_score = score_data.get("habit_score", 0.0)
     breakdown = score_data.get("breakdown", {})
     streak_days = HabitScoringService.calculate_streak_days(db, target_user.id)
@@ -487,7 +509,7 @@ async def export_excel_report(
         {"Attribute": "Wake Consistency (%)", "Value": breakdown.get("wake_consistency", 0.0)},
         {"Attribute": "Avg Snoozes", "Value": breakdown.get("avg_snoozes", 0.0)},
         {"Attribute": "Snooze Penalty Score", "Value": breakdown.get("snooze_penalty", 0.0)},
-        {"Attribute": "Challenge Speed Score", "Value": breakdown.get("challenge_speed", 0.0)},
+        {"Attribute": "Challenge Success Rate (%)", "Value": breakdown.get("success_rate", 0.0)},
         {"Attribute": "Goal Adherence (%)", "Value": breakdown.get("goal_adherence", 0.0)},
         {"Attribute": "Report Generated At", "Value": datetime.now(timezone.utc).isoformat()},
     ]

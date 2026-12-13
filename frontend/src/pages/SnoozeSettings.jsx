@@ -7,6 +7,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { apiClient } from "../api/client";
+import { extractApiError } from "../utils/error";
 
 export const SnoozeSettingsPage = () => {
   const [snoozeLimit, setSnoozeLimit] = useState(3);
@@ -19,36 +20,23 @@ export const SnoozeSettingsPage = () => {
   const [saved, setSaved] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
-  // Load settings from storage/backend
+  // Load settings from canonical backend /profile/snooze-settings
   useEffect(() => {
     const fetchSettings = async () => {
       try {
-        const cached = localStorage.getItem("icap_snooze_settings");
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          setSnoozeLimit(parsed.snoozeLimit ?? 3);
-          setEscalateDifficulty(parsed.escalateDifficulty ?? true);
-          setTimePenalty(parsed.timePenalty ?? true);
-          setInitialSettings(parsed);
-        } else {
-          setInitialSettings({ snoozeLimit: 3, escalateDifficulty: true, timePenalty: true });
-        }
-
-        const res = await apiClient.get("/profile");
-        const data = res.data?.data || res.data;
-        if (data?.snooze_settings) {
-          const s = data.snooze_settings;
-          setSnoozeLimit(s.snooze_limit ?? 3);
-          setEscalateDifficulty(s.escalate_difficulty ?? true);
-          setTimePenalty(s.time_penalty_enabled ?? true);
-          setInitialSettings({
-            snoozeLimit: s.snooze_limit ?? 3,
-            escalateDifficulty: s.escalate_difficulty ?? true,
-            timePenalty: s.time_penalty_enabled ?? true,
-          });
-        }
+        const res = await apiClient.get("/profile/snooze-settings");
+        const s = res.data?.data || res.data || {};
+        const loaded = {
+          snoozeLimit: s.snooze_limit ?? 3,
+          escalateDifficulty: s.escalate_difficulty ?? true,
+          timePenalty: s.time_penalty_enabled ?? true,
+        };
+        setSnoozeLimit(loaded.snoozeLimit);
+        setEscalateDifficulty(loaded.escalateDifficulty);
+        setTimePenalty(loaded.timePenalty);
+        setInitialSettings(loaded);
       } catch (err) {
-        // Fallback gracefully without error banner
+        setErrorMsg(extractApiError(err, "Failed to load snooze settings."));
         setInitialSettings({ snoozeLimit: 3, escalateDifficulty: true, timePenalty: true });
       }
     };
@@ -62,32 +50,23 @@ export const SnoozeSettingsPage = () => {
     timePenalty !== initialSettings.timePenalty
   );
 
-  // Save settings
+  // Save settings to canonical backend /profile/snooze-settings
   const handleSave = async () => {
     try {
       setSaving(true);
       setErrorMsg("");
+
+      await apiClient.put("/profile/snooze-settings", {
+        snooze_limit: snoozeLimit,
+        escalate_difficulty: escalateDifficulty,
+        time_penalty_enabled: timePenalty,
+      });
 
       const settingsObj = {
         snoozeLimit,
         escalateDifficulty,
         timePenalty,
       };
-
-      localStorage.setItem("icap_snooze_settings", JSON.stringify(settingsObj));
-
-      try {
-        await apiClient.put("/profile", {
-          snooze_settings: {
-            snooze_limit: snoozeLimit,
-            escalate_difficulty: escalateDifficulty,
-            time_penalty_enabled: timePenalty,
-          }
-        });
-      } catch {
-        // Cached locally
-      }
-
       setInitialSettings(settingsObj);
       setSaved(true);
 
@@ -96,7 +75,7 @@ export const SnoozeSettingsPage = () => {
       }, 2000);
     } catch (err) {
       console.error("Failed to save snooze settings", err);
-      setErrorMsg("Failed to save settings. Please try again.");
+      setErrorMsg(extractApiError(err, "Failed to save settings. Please try again."));
     } finally {
       setSaving(false);
     }
