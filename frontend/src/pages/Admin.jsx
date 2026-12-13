@@ -51,6 +51,7 @@ export default function Admin() {
   const [status, setStatus] = useState("loading");
   const [errorMsg, setErrorMsg] = useState("");
   const [updatingUser, setUpdatingUser] = useState(null);
+  const [searchQuery, setSearchQuery] = useState("");
 
   const fetchData = async () => {
     try {
@@ -90,6 +91,28 @@ export default function Admin() {
       setUpdatingUser(null);
     }
   };
+
+  const handleToggleStatus = async (userId, currentActive) => {
+    setUpdatingUser(userId);
+    try {
+      await apiClient.patch(`/admin/users/${userId}/status`, { is_active: !currentActive });
+      await fetchData();
+    } catch (err) {
+      alert(extractApiError(err, "Failed to update user status"));
+    } finally {
+      setUpdatingUser(null);
+    }
+  };
+
+  const filteredUsers = users.filter((u) => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      String(u.full_name || "").toLowerCase().includes(q) ||
+      String(u.email || "").toLowerCase().includes(q) ||
+      String(u.role || "").toLowerCase().includes(q)
+    );
+  });
 
   // --- Loading ---
   if (status === "loading") {
@@ -207,9 +230,26 @@ export default function Admin() {
         <h3 style={{ margin: "0 0 1rem", color: "#f1f5f9", fontSize: "1.2rem" }}>
           User Role Management
         </h3>
-        <p style={{ color: "#94a3b8", fontSize: "0.875rem", marginBottom: "1.25rem" }}>
-          Promote users to Coach or Administrator roles to grant elevated permissions.
-        </p>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem", flexWrap: "wrap", marginBottom: "1.25rem" }}>
+          <p style={{ color: "#94a3b8", fontSize: "0.875rem", margin: 0 }}>
+            Promote users to Coach or Administrator roles, or activate/deactivate accounts.
+          </p>
+          <input
+            type="text"
+            placeholder="Search by name, email, or role..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            style={{
+              background: "#0f172a",
+              color: "#f8fafc",
+              border: "1px solid #475569",
+              borderRadius: "8px",
+              padding: "0.45rem 0.75rem",
+              minWidth: "240px",
+              fontSize: "0.875rem",
+            }}
+          />
+        </div>
 
         <div style={{ overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", color: "#cbd5e1", fontSize: "0.9rem" }}>
@@ -217,17 +257,32 @@ export default function Admin() {
               <tr style={{ borderBottom: "1px solid #334155", textAlign: "left" }}>
                 <th style={{ padding: "0.75rem" }}>Full Name</th>
                 <th style={{ padding: "0.75rem" }}>Email</th>
+                <th style={{ padding: "0.75rem" }}>Status</th>
                 <th style={{ padding: "0.75rem" }}>Current Role</th>
                 <th style={{ padding: "0.75rem" }}>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {users.map((u) => (
-                <tr key={u.id} style={{ borderBottom: "1px solid #334155" }}>
+              {filteredUsers.map((u) => (
+                <tr key={u.id} style={{ borderBottom: "1px solid #334155", opacity: u.is_active === false ? 0.65 : 1 }}>
                   <td style={{ padding: "0.75rem", fontWeight: 600, color: "#f8fafc" }}>
                     {u.full_name}
                   </td>
                   <td style={{ padding: "0.75rem" }}>{u.email}</td>
+                  <td style={{ padding: "0.75rem" }}>
+                    <span
+                      style={{
+                        padding: "0.2rem 0.55rem",
+                        borderRadius: "10px",
+                        fontSize: "0.75rem",
+                        fontWeight: 700,
+                        background: u.is_active === false ? "#ef444433" : "#10b98133",
+                        color: u.is_active === false ? "#f87171" : "#34d399",
+                      }}
+                    >
+                      {u.is_active === false ? "INACTIVE" : "ACTIVE"}
+                    </span>
+                  </td>
                   <td style={{ padding: "0.75rem" }}>
                     <span
                       style={{
@@ -253,7 +308,7 @@ export default function Admin() {
                       {u.role}
                     </span>
                   </td>
-                  <td style={{ padding: "0.75rem" }}>
+                  <td style={{ padding: "0.75rem", display: "flex", gap: "0.5rem", alignItems: "center" }}>
                     <select
                       value={u.role?.toUpperCase()}
                       disabled={updatingUser === u.id}
@@ -271,6 +326,23 @@ export default function Admin() {
                       <option value="COACH">Coach</option>
                       <option value="ADMIN">Administrator</option>
                     </select>
+                    <button
+                      type="button"
+                      disabled={updatingUser === u.id}
+                      onClick={() => handleToggleStatus(u.id, u.is_active !== false)}
+                      style={{
+                        background: u.is_active === false ? "#10b98122" : "#ef444422",
+                        color: u.is_active === false ? "#34d399" : "#f87171",
+                        border: `1px solid ${u.is_active === false ? "#10b98166" : "#ef444466"}`,
+                        borderRadius: "6px",
+                        padding: "0.35rem 0.65rem",
+                        fontSize: "0.8rem",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {u.is_active === false ? "Activate" : "Deactivate"}
+                    </button>
                   </td>
                 </tr>
               ))}

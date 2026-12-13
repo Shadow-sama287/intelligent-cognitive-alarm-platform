@@ -5,10 +5,9 @@ from app.models.user import User, Role
 from app.models.telemetry import SolveTelemetry
 from app.services.telemetry_service import telemetry_service
 
-# Ensure all tables (users, solve_telemetry) exist in PostgreSQL
-Base.metadata.create_all(bind=engine)
-
 def run_test():
+    # Ensure all tables (users, solve_telemetry) exist in PostgreSQL
+    Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     
     # 1. Create a dummy user in PostgreSQL to satisfy the foreign key constraint

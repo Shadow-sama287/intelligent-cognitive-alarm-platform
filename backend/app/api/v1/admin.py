@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.models.user import User, UserProfile, Role
 from app.models.alarm import Alarm
-from app.schemas.user import UserResponse, UserRoleUpdate
+from app.schemas.user import UserResponse, UserRoleUpdate, UserStatusUpdate
 from app.schemas.common import ResponseModel
 from app.api.deps import require_role
 
@@ -76,4 +76,31 @@ def update_user_role(
     db.commit()
     db.refresh(user)
     return ResponseModel(message=f"User role updated to {user.role.value}", data=user)
+
+
+@router.patch("/users/{user_id}/status", response_model=ResponseModel[UserResponse])
+def update_user_status(
+    user_id: UUID,
+    status_in: UserStatusUpdate,
+    db: Session = Depends(get_db),
+    current_admin: User = Depends(admin_required),
+):
+    """Activate or deactivate a user account. Admins cannot deactivate themselves."""
+    if user_id == current_admin.id and not status_in.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Admins cannot deactivate their own account.",
+        )
+
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+        )
+    user.is_active = status_in.is_active
+    db.commit()
+    db.refresh(user)
+    state = "activated" if user.is_active else "deactivated"
+    return ResponseModel(message=f"User account {state}", data=user)
 

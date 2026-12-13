@@ -27,6 +27,15 @@ function DashboardLayout() {
   );
 }
 
+function RoleRoute({ allowedRoles, children }) {
+  const user = useAuthStore((state) => state.user);
+  const role = String(user?.role || "").toUpperCase();
+  if (!allowedRoles.includes(role)) {
+    return <Navigate to="/dashboard" replace />;
+  }
+  return children;
+}
+
 function App() {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const authReady = useAuthStore((state) => state.authReady);
@@ -111,12 +120,14 @@ function App() {
           <Route
             path="/coach"
             element={
-              <>
-                <Navbar />
-                <div className="max-w-7xl mx-auto p-4">
-                  <CoachDashboard />
-                </div>
-              </>
+              <RoleRoute allowedRoles={["COACH", "ADMIN"]}>
+                <>
+                  <Navbar />
+                  <div className="max-w-7xl mx-auto p-4">
+                    <CoachDashboard />
+                  </div>
+                </>
+              </RoleRoute>
             }
           />
 
@@ -135,12 +146,14 @@ function App() {
           <Route
             path="/admin"
             element={
-              <>
-                <Navbar />
-                <div className="max-w-7xl mx-auto p-4">
-                  <Admin />
-                </div>
-              </>
+              <RoleRoute allowedRoles={["ADMIN"]}>
+                <>
+                  <Navbar />
+                  <div className="max-w-7xl mx-auto p-4">
+                    <Admin />
+                  </div>
+                </>
+              </RoleRoute>
             }
           />
         </Route>

@@ -55,3 +55,7 @@ class SnoozeSettingsUpdate(BaseModel):
 class UserRoleUpdate(BaseModel):
     role: Role
 
+
+class UserStatusUpdate(BaseModel):
+    is_active: bool
+

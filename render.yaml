@@ -17,16 +17,22 @@ services:
           type: redis
           name: icap-redis
           property: connectionString
+      - key: ENVIRONMENT
+        value: production
       - key: SECRET_KEY
         generateValue: true
       - key: CORS_ORIGINS
-        value: https://your-app.vercel.app   # UPDATE after Vercel deploy
+        sync: false   # Set to your deployed frontend origin(s), comma-separated
       - key: FIREBASE_CREDENTIALS_PATH
         value: /etc/secrets/firebase-credentials.json
       - key: MONGODB_URL
         sync: false   # Set manually from MongoDB Atlas
+      - key: MONGODB_DB_NAME
+        value: cognitive_challenges
       - key: GEMINI_API_KEY
         sync: false   # Set manually
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash-lite
 
   - type: redis
     name: icap-redis

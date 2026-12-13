@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { 
   View, Text, StyleSheet, FlatList, Switch, SafeAreaView, 
-  TouchableOpacity, Modal, TextInput, Button, Alert 
+  TouchableOpacity, Modal, TextInput, Button, Alert, Linking, Platform 
 } from "react-native";
 import { Picker } from "@react-native-picker/picker";
 import { useFocusEffect } from "@react-navigation/native";
@@ -12,7 +12,7 @@ import {
   triggerTestAlarm,
   startRedisSessionForAlarm,
 } from "../services/notificationService";
-import { syncAllAlarms } from "../services/nativeAlarmService";
+import { syncAllAlarms, canScheduleExactAlarms } from "../services/nativeAlarmService";
 import { useTheme, spacing, radius, cardActiveGlow } from "../theme";
 
 const DAYS_OPTIONS = [
@@ -39,10 +39,15 @@ export default function AlarmsScreen() {
   const [newTime, setNewTime] = useState("07:00");
   const [selectedDays, setSelectedDays] = useState(["MON", "TUE", "WED", "THU", "FRI"]);
   const [newCategory, setNewCategory] = useState("math");
+  const [exactAlarmAllowed, setExactAlarmAllowed] = useState(true);
+  const [bannerDismissed, setBannerDismissed] = useState(false);
 
-  // ── Request Notification Permissions ──
+  // ── Request Notification Permissions & Check Android Exact Alarm Permission ──
   useEffect(() => {
     requestNotificationPermissions();
+    if (Platform.OS === "android") {
+      canScheduleExactAlarms().then(setExactAlarmAllowed).catch(() => {});
+    }
   }, []);
 
   // ── Load Alarms & Sync with OS Notifications ──
@@ -222,6 +227,25 @@ export default function AlarmsScreen() {
           </TouchableOpacity>
         </View>
       </View>
+
+      {Platform.OS === "android" && !exactAlarmAllowed && !bannerDismissed && (
+        <View style={styles.permissionBanner}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.permissionTitle}>⚠️ Enable Exact Alarms</Text>
+            <Text style={styles.permissionText}>
+              Grant Alarms & Reminders permission and disable battery optimization so alarms ring reliably overnight.
+            </Text>
+          </View>
+          <View style={styles.permissionActions}>
+            <TouchableOpacity style={styles.permissionBtn} onPress={() => Linking.openSettings()}>
+              <Text style={styles.permissionBtnText}>Settings</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => setBannerDismissed(true)}>
+              <Text style={styles.permissionDismiss}>Dismiss</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
 
       <FlatList
         data={alarms}
@@ -484,6 +508,46 @@ function makeStyles(colors) {
     color: colors.onSurfaceVariant,
     marginTop: 4,
     fontWeight: "600",
+  },
+  permissionBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: colors.surfaceContainerHigh,
+    borderWidth: 1,
+    borderColor: colors.amberAccent,
+    borderRadius: radius.md,
+    padding: spacing.sm,
+    marginBottom: spacing.md,
+  },
+  permissionTitle: {
+    color: colors.amberAccent,
+    fontWeight: "700",
+    fontSize: 13,
+    marginBottom: 2,
+  },
+  permissionText: {
+    color: colors.onSurfaceVariant,
+    fontSize: 12,
+  },
+  permissionActions: {
+    alignItems: "center",
+    gap: 6,
+  },
+  permissionBtn: {
+    backgroundColor: colors.primaryContainer,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: radius.sm,
+  },
+  permissionBtnText: {
+    color: colors.onPrimary,
+    fontWeight: "700",
+    fontSize: 12,
+  },
+  permissionDismiss: {
+    color: colors.onSurfaceVariant,
+    fontSize: 11,
   },
   modalOverlay: {
     flex: 1,

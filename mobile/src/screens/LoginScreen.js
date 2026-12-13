@@ -7,10 +7,19 @@ import { colors, spacing, radius } from "../theme";
 export default function LoginScreen({ navigation }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   const login = async () => {
+    if (submitting) return;
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !password) {
+      Alert.alert("Validation", "Please enter both email and password.");
+      return;
+    }
+
+    setSubmitting(true);
     try {
-      const requestBody = `username=${encodeURIComponent(email.trim())}&password=${encodeURIComponent(password)}`;
+      const requestBody = `username=${encodeURIComponent(trimmedEmail)}&password=${encodeURIComponent(password)}`;
 
       const response = await mobileApi.post("/auth/login", requestBody, {
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -32,6 +41,8 @@ export default function LoginScreen({ navigation }) {
 
       console.error("[Login Failed]", error);
       Alert.alert("Login Failed", errorMsg);
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -46,6 +57,7 @@ export default function LoginScreen({ navigation }) {
         onChangeText={setEmail}
         autoCapitalize="none"
         keyboardType="email-address"
+        editable={!submitting}
       />
       <TextInput
         style={styles.input}
@@ -54,10 +66,11 @@ export default function LoginScreen({ navigation }) {
         value={password}
         onChangeText={setPassword}
         secureTextEntry
+        editable={!submitting}
       />
-      <Button title="Login" onPress={login} color={colors.primaryContainer} />
+      <Button title={submitting ? "Signing In..." : "Login"} onPress={login} disabled={submitting} color={colors.primaryContainer} />
       <View style={styles.spacer} />
-      <Button title="Create Account" onPress={() => navigation.navigate("Register")} color={colors.onSurfaceVariant} />
+      <Button title="Create Account" onPress={() => navigation.navigate("Register")} disabled={submitting} color={colors.onSurfaceVariant} />
     </View>
   );
 }

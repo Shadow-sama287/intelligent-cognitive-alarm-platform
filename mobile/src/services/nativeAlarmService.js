@@ -14,6 +14,20 @@ export const isNativeModuleAvailable = () => {
 };
 
 /**
+ * Checks whether Android 12+ exact-alarm scheduling permission is granted.
+ */
+export async function canScheduleExactAlarms() {
+  if (isNativeModuleAvailable() && typeof AlarmModule.canScheduleExactAlarms === 'function') {
+    try {
+      return await AlarmModule.canScheduleExactAlarms();
+    } catch (e) {
+      console.warn('[NativeAlarm] Could not check exact alarm permission:', e);
+    }
+  }
+  return true;
+}
+
+/**
  * Schedules an exact alarm via Kotlin AlarmModule (with days_of_week persistence)
  * or Notifee fallback.
  */
